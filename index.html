@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AlphaCut</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app">
+      <section class="workspace" aria-label="圖片編輯區">
+        <div class="topbar">
+          <div>
+            <h1>AlphaCut</h1>
+            <p>上傳圖片，點一下背景，再微調邊緣。</p>
+          </div>
+          <div class="actions">
+            <label class="button primary">
+              <input id="fileInput" type="file" accept="image/*" />
+              選擇圖片
+            </label>
+            <button id="downloadBtn" class="button" type="button" disabled>下載 PNG</button>
+          </div>
+        </div>
+
+        <div id="dropZone" class="canvas-shell">
+          <div id="canvasStage" class="canvas-stage">
+            <canvas id="canvas" aria-label="預覽畫布"></canvas>
+          </div>
+          <div id="emptyState" class="empty-state">
+            <strong>拖曳圖片到這裡</strong>
+            <span>支援 JPG、PNG、WebP。透明區會以棋盤格顯示。</span>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel" aria-label="去背設定">
+        <div class="panel-section">
+          <h2>模式</h2>
+          <div class="segmented">
+            <button class="active" data-mode="sample" type="button">取樣去背</button>
+            <button data-mode="edge" type="button">邊緣背景</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <h2>背景色</h2>
+          <button id="sampleBtn" class="sample-button" type="button" disabled>
+            <span id="colorSwatch" class="swatch"></span>
+            點圖片取樣
+          </button>
+          <p class="hint">取樣去背適合純色、攝影棚、商品照背景。</p>
+        </div>
+
+        <div class="panel-section controls">
+          <label>
+            <span>容差 <output id="toleranceValue">1</output></span>
+            <input id="tolerance" type="range" min="1" max="120" value="1" />
+          </label>
+          <label>
+            <span>柔邊 <output id="featherValue">0</output></span>
+            <input id="feather" type="range" min="0" max="80" value="0" />
+          </label>
+          <label>
+            <span>清邊 <output id="cleanupValue">0</output></span>
+            <input id="cleanup" type="range" min="0" max="8" value="0" />
+          </label>
+          <label>
+            <span>邊緣補間 <output id="edgeBlendValue">0</output></span>
+            <input id="edgeBlend" type="range" min="0" max="8" value="0" />
+          </label>
+        </div>
+
+        <div class="panel-section">
+          <h2>背景預覽</h2>
+          <div class="preview-options">
+            <button class="active" data-preview="checker" type="button">透明</button>
+            <button data-preview="white" type="button">白底</button>
+            <button data-preview="black" type="button">黑底</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <h2>縮放</h2>
+          <div class="zoom-options">
+            <button id="zoomOutBtn" type="button" disabled>縮小</button>
+            <button id="zoomOriginalBtn" type="button" disabled>原始大小</button>
+            <button id="zoomInBtn" type="button" disabled>放大</button>
+          </div>
+        </div>
+
+        <div class="panel-section panel-actions">
+          <button id="resetBtn" class="button" type="button" disabled>還原</button>
+          <button id="applyBtn" class="button primary" type="button" disabled>重新套用</button>
+        </div>
+      </aside>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>
