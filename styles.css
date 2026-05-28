@@ -231,6 +231,37 @@ canvas {
   line-height: 1.55;
 }
 
+.processing-state {
+  position: sticky;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  place-content: center;
+  inline-size: 100%;
+  block-size: 100%;
+  margin-bottom: -100%;
+  background: rgba(245, 247, 251, 0.72);
+  backdrop-filter: blur(3px);
+  pointer-events: none;
+}
+
+.spinner {
+  inline-size: 34px;
+  block-size: 34px;
+  justify-self: center;
+  border: 3px solid rgba(15, 139, 141, 0.18);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 760ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .panel {
   display: flex;
   flex-direction: column;
@@ -313,10 +344,16 @@ input[type="range"] {
 
 .panel-actions {
   margin-top: auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
 }
 
 .panel-actions .button {
-  flex: 1;
+  width: 100%;
+}
+
+#originalBtn {
+  grid-column: 1 / -1;
 }
 
 @media (max-width: 860px) {

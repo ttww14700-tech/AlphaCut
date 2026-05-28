@@ -2,6 +2,7 @@ const fileInput = document.querySelector("#fileInput");
 const downloadBtn = document.querySelector("#downloadBtn");
 const resetBtn = document.querySelector("#resetBtn");
 const applyBtn = document.querySelector("#applyBtn");
+const originalBtn = document.querySelector("#originalBtn");
 const sampleBtn = document.querySelector("#sampleBtn");
 const zoomOutBtn = document.querySelector("#zoomOutBtn");
 const zoomOriginalBtn = document.querySelector("#zoomOriginalBtn");
@@ -9,6 +10,7 @@ const zoomInBtn = document.querySelector("#zoomInBtn");
 const colorSwatch = document.querySelector("#colorSwatch");
 const dropZone = document.querySelector("#dropZone");
 const emptyState = document.querySelector("#emptyState");
+const processingState = document.querySelector("#processingState");
 const canvas = document.querySelector("#canvas");
 const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
@@ -33,19 +35,44 @@ let selectedColor = [255, 255, 255];
 let mode = "sample";
 let sampling = true;
 let zoomLevel = 1;
+let isProcessing = false;
+let showingOriginal = false;
+let pendingApplyTimer = null;
+let pendingUndoSnapshot = null;
+let renderedControlState = null;
+const undoStack = [];
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
 const ZOOM_STEP = 0.25;
+const MAX_UNDO = 24;
 
 function setEnabled(enabled) {
   downloadBtn.disabled = !enabled;
-  resetBtn.disabled = !enabled;
+  resetBtn.disabled = !enabled || undoStack.length === 0 || isProcessing;
   applyBtn.disabled = !enabled;
+  originalBtn.disabled = !enabled;
   sampleBtn.disabled = !enabled;
   zoomOutBtn.disabled = !enabled;
   zoomOriginalBtn.disabled = !enabled;
   zoomInBtn.disabled = !enabled;
+}
+
+function updateControls() {
+  const enabled = Boolean(originalData);
+  setEnabled(enabled);
+  if (enabled && isProcessing) {
+    downloadBtn.disabled = true;
+    applyBtn.disabled = true;
+    originalBtn.disabled = true;
+    sampleBtn.disabled = true;
+  }
+}
+
+function setProcessing(active) {
+  isProcessing = active;
+  processingState.hidden = !active;
+  updateControls();
 }
 
 function syncOutputs() {
@@ -57,6 +84,55 @@ function syncOutputs() {
 function setSwatch(color) {
   selectedColor = color;
   colorSwatch.style.background = `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
+}
+
+function getControlState() {
+  return {
+    selectedColor: [...selectedColor],
+    mode,
+    sliders: Object.fromEntries(
+      Object.entries(sliders).map(([key, input]) => [key, input.value]),
+    ),
+  };
+}
+
+function restoreControlState(state) {
+  selectedColor = [...state.selectedColor];
+  setSwatch(selectedColor);
+  mode = state.mode;
+
+  Object.entries(state.sliders).forEach(([key, value]) => {
+    sliders[key].value = value;
+  });
+
+  document.querySelectorAll("[data-mode]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.mode === mode);
+  });
+  syncOutputs();
+}
+
+function cloneImageData(imageData) {
+  return new ImageData(
+    new Uint8ClampedArray(imageData.data),
+    imageData.width,
+    imageData.height,
+  );
+}
+
+function captureUndoSnapshot() {
+  if (!currentData) return null;
+  return {
+    imageData: cloneImageData(currentData),
+    controlState: renderedControlState || getControlState(),
+    showingOriginal,
+  };
+}
+
+function pushUndoSnapshot(snapshot) {
+  if (!snapshot) return;
+  undoStack.push(snapshot);
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+  updateControls();
 }
 
 function clampZoom(value) {
@@ -97,17 +173,17 @@ async function loadFile(file) {
 
   originalImage = img;
   originalData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  currentData = new ImageData(
-    new Uint8ClampedArray(originalData.data),
-    originalData.width,
-    originalData.height,
-  );
+  currentData = cloneImageData(originalData);
+  undoStack.length = 0;
+  pendingUndoSnapshot = null;
+  showingOriginal = false;
+  renderedControlState = getControlState();
 
   const cornerColor = sampleCornerColor(originalData);
   setSwatch(cornerColor);
   emptyState.hidden = true;
-  setEnabled(true);
-  applyRemoval();
+  updateControls();
+  requestApplyRemoval({ saveHistory: false });
   URL.revokeObjectURL(img.src);
 }
 
@@ -253,7 +329,7 @@ function cleanupMask(alpha, width, height, passes) {
   return source;
 }
 
-function smoothEdgeAlpha(alpha, width, height, radius, exterior) {
+function smoothEdgeAlpha(alpha, width, height, radius) {
   if (radius <= 0) return alpha;
   const output = new Uint8ClampedArray(alpha);
   const strength = Math.min(0.78, 0.32 + radius * 0.06);
@@ -267,7 +343,6 @@ function smoothEdgeAlpha(alpha, width, height, radius, exterior) {
       let maxAlpha = 0;
       let total = 0;
       let weight = 0;
-      let exteriorNear = !exterior;
 
       for (let yy = yMin; yy <= yMax; yy += 1) {
         for (let xx = Math.max(0, x - radius); xx <= Math.min(width - 1, x + radius); xx += 1) {
@@ -276,7 +351,6 @@ function smoothEdgeAlpha(alpha, width, height, radius, exterior) {
           const neighborIndex = yy * width + xx;
           const neighbor = alpha[neighborIndex];
           const sampleWeight = radius + 1 - distance;
-          if (exterior && exterior[neighborIndex]) exteriorNear = true;
           minAlpha = Math.min(minAlpha, neighbor);
           maxAlpha = Math.max(maxAlpha, neighbor);
           total += neighbor * sampleWeight;
@@ -284,7 +358,7 @@ function smoothEdgeAlpha(alpha, width, height, radius, exterior) {
         }
       }
 
-      if (exteriorNear && minAlpha < 64 && maxAlpha > 191 && weight > 0) {
+      if (minAlpha < 64 && maxAlpha > 191 && weight > 0) {
         const average = total / weight;
         output[p] = Math.round(alpha[p] * (1 - strength) + average * strength);
       }
@@ -294,7 +368,7 @@ function smoothEdgeAlpha(alpha, width, height, radius, exterior) {
   return output;
 }
 
-function repairEdgeColors(source, alpha, width, height, radius, exterior) {
+function repairEdgeColors(source, alpha, width, height, radius) {
   if (radius <= 0) return;
   const original = new Uint8ClampedArray(source);
   const strength = Math.min(0.92, 0.45 + radius * 0.06);
@@ -311,12 +385,10 @@ function repairEdgeColors(source, alpha, width, height, radius, exterior) {
       let g = 0;
       let b = 0;
       let weight = 0;
-      let exteriorNear = !exterior;
 
       for (let yy = yMin; yy <= yMax; yy += 1) {
         for (let xx = Math.max(0, x - radius); xx <= Math.min(width - 1, x + radius); xx += 1) {
           const neighbor = yy * width + xx;
-          if (exterior && exterior[neighbor]) exteriorNear = true;
           if (alpha[neighbor] < 220) continue;
           const distance = Math.hypot(xx - x, yy - y);
           if (distance > radius) continue;
@@ -329,7 +401,7 @@ function repairEdgeColors(source, alpha, width, height, radius, exterior) {
         }
       }
 
-      if (!exteriorNear || weight === 0) continue;
+      if (weight === 0) continue;
 
       const i = p * 4;
       const neighborColor = [r / weight, g / weight, b / weight];
@@ -352,7 +424,7 @@ function repairEdgeColors(source, alpha, width, height, radius, exterior) {
   }
 }
 
-function applyRemoval() {
+function applyRemovalCore() {
   if (!originalData) return;
   syncOutputs();
   const tolerance = Number(sliders.tolerance.value);
@@ -377,16 +449,54 @@ function applyRemoval() {
 
   currentData = new ImageData(source, originalData.width, originalData.height);
   ctx.putImageData(currentData, 0, 0);
+  showingOriginal = false;
+  renderedControlState = getControlState();
 }
 
-function resetImage() {
+function requestApplyRemoval({ saveHistory = true } = {}) {
   if (!originalData) return;
-  currentData = new ImageData(
-    new Uint8ClampedArray(originalData.data),
-    originalData.width,
-    originalData.height,
-  );
+  if (saveHistory && !pendingUndoSnapshot) {
+    pendingUndoSnapshot = captureUndoSnapshot();
+  }
+
+  window.clearTimeout(pendingApplyTimer);
+  setProcessing(true);
+  pendingApplyTimer = window.setTimeout(() => {
+    pushUndoSnapshot(pendingUndoSnapshot);
+    pendingUndoSnapshot = null;
+    applyRemovalCore();
+    setProcessing(false);
+  }, 40);
+}
+
+function undoLastAction() {
+  const snapshot = undoStack.pop();
+  if (!snapshot) {
+    updateControls();
+    return;
+  }
+
+  window.clearTimeout(pendingApplyTimer);
+  pendingUndoSnapshot = null;
+  setProcessing(false);
+  restoreControlState(snapshot.controlState);
+  currentData = cloneImageData(snapshot.imageData);
+  showingOriginal = snapshot.showingOriginal;
+  renderedControlState = snapshot.controlState;
   ctx.putImageData(currentData, 0, 0);
+  updateControls();
+}
+
+function showOriginalImage() {
+  if (!originalData) return;
+  pushUndoSnapshot(captureUndoSnapshot());
+  window.clearTimeout(pendingApplyTimer);
+  pendingUndoSnapshot = null;
+  currentData = cloneImageData(originalData);
+  showingOriginal = true;
+  renderedControlState = getControlState();
+  ctx.putImageData(currentData, 0, 0);
+  updateControls();
 }
 
 function canvasPoint(event) {
@@ -400,12 +510,13 @@ function sampleAt(event) {
   if (!originalData || !sampling) return;
   const [x, y] = canvasPoint(event);
   const i = (y * originalData.width + x) * 4;
+  if (!pendingUndoSnapshot) pendingUndoSnapshot = captureUndoSnapshot();
   setSwatch([
     originalData.data[i],
     originalData.data[i + 1],
     originalData.data[i + 2],
   ]);
-  applyRemoval();
+  requestApplyRemoval({ saveHistory: false });
 }
 
 fileInput.addEventListener("change", (event) => {
@@ -419,7 +530,7 @@ downloadBtn.addEventListener("click", () => {
 
   canvas.toBlob((blob) => {
     if (!blob) {
-      downloadBtn.disabled = false;
+      updateControls();
       downloadBtn.textContent = "下載 PNG";
       return;
     }
@@ -435,14 +546,15 @@ downloadBtn.addEventListener("click", () => {
 
     window.setTimeout(() => {
       URL.revokeObjectURL(url);
-      downloadBtn.disabled = false;
       downloadBtn.textContent = "下載 PNG";
+      updateControls();
     }, 250);
   }, "image/png");
 });
 
-resetBtn.addEventListener("click", resetImage);
-applyBtn.addEventListener("click", applyRemoval);
+resetBtn.addEventListener("click", undoLastAction);
+applyBtn.addEventListener("click", () => requestApplyRemoval());
+originalBtn.addEventListener("click", showOriginalImage);
 zoomOutBtn.addEventListener("click", () => changeZoom(zoomLevel - ZOOM_STEP));
 zoomOriginalBtn.addEventListener("click", () => changeZoom(1));
 zoomInBtn.addEventListener("click", () => changeZoom(zoomLevel + ZOOM_STEP));
@@ -453,7 +565,7 @@ sampleBtn.addEventListener("click", () => {
 canvas.addEventListener("click", sampleAt);
 
 Object.values(sliders).forEach((slider) => {
-  slider.addEventListener("input", applyRemoval);
+  slider.addEventListener("input", () => requestApplyRemoval());
 });
 
 document.querySelectorAll("[data-mode]").forEach((button) => {
@@ -461,7 +573,7 @@ document.querySelectorAll("[data-mode]").forEach((button) => {
     document.querySelectorAll("[data-mode]").forEach((item) => item.classList.remove("active"));
     button.classList.add("active");
     mode = button.dataset.mode;
-    applyRemoval();
+    requestApplyRemoval();
   });
 });
 

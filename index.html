@@ -31,6 +31,9 @@
             <strong>拖曳圖片到這裡</strong>
             <span>支援 JPG、PNG、WebP。透明區會以棋盤格顯示。</span>
           </div>
+          <div id="processingState" class="processing-state" hidden>
+            <span class="spinner"></span>
+          </div>
         </div>
       </section>
 
@@ -90,8 +93,9 @@
         </div>
 
         <div class="panel-section panel-actions">
-          <button id="resetBtn" class="button" type="button" disabled>還原</button>
+          <button id="resetBtn" class="button" type="button" disabled>上一步</button>
           <button id="applyBtn" class="button primary" type="button" disabled>重新套用</button>
+          <button id="originalBtn" class="button" type="button" disabled>原始圖檔</button>
         </div>
       </aside>
     </main>
